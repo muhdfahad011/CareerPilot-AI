@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class CandidateUpdate(BaseModel):
@@ -21,3 +21,11 @@ class CandidateUpdate(BaseModel):
     excluded_countries: list[str] | None = None
     work_arrangements: list[str] | None = None
     visa_requirements: str | None = None
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def reject_null_full_name(cls, value):
+        if value is None:
+            raise ValueError("Full name cannot be null.")
+
+        return value

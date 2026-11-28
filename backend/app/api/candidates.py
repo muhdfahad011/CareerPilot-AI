@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
@@ -25,9 +26,26 @@ def create_candidate(
 
     candidate = Candidate(**candidate_data.model_dump())
 
-    db.add(candidate)
-    db.commit()
-    db.refresh(candidate)
+    try:
+        db.add(candidate)
+        db.commit()
+        db.refresh(candidate)
+
+    except IntegrityError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail="A candidate profile already exists.",
+        ) from None
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not create candidate profile due to a database error.",
+        ) from None
 
     return candidate
 
@@ -63,7 +81,16 @@ def update_candidate(
     for field, value in update_fields.items():
         setattr(candidate, field, value)
 
-    db.commit()
-    db.refresh(candidate)
+    try:
+        db.commit()
+        db.refresh(candidate)
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not update candidate profile due to a database error.",
+        ) from None
 
     return candidate

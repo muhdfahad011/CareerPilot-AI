@@ -1,6 +1,14 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Integer, JSON, String, Text
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    Integer,
+    JSON,
+    String,
+    Text,
+)
 
 from backend.app.core.database import Base
 
@@ -8,7 +16,22 @@ from backend.app.core.database import Base
 class Candidate(Base):
     __tablename__ = "candidates"
 
+    __table_args__ = (
+        CheckConstraint(
+            "profile_key = 1",
+            name="ck_candidates_single_profile_key",
+        ),
+    )
+
     id = Column(Integer, primary_key=True, index=True)
+
+    profile_key = Column(
+        Integer,
+        nullable=False,
+        unique=True,
+        default=1,
+        server_default="1",
+    )
 
     # Basic candidate information
     full_name = Column(String(255), nullable=False)

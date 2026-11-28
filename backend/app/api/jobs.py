@@ -1,4 +1,5 @@
 ﻿from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
@@ -30,8 +31,18 @@ def create_job(job_data: JobCreate, db: Session = Depends(get_db)):
         )
 
     job = Job(**job_fields)
-    db.add(job)
-    db.commit()
-    db.refresh(job)
+
+    try:
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not create job due to a database error.",
+        ) from None
 
     return job
