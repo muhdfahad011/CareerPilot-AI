@@ -1,5 +1,5 @@
 ﻿from backend.app.core.database import Base, engine
-from backend.app.models import Application, Communication, Job
+from backend.app.models import Application, Candidate, Communication, Job
 
 
 def initialize_database() -> None:
