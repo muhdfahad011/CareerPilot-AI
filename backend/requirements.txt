@@ -5,3 +5,4 @@ pydantic-settings
 sqlalchemy
 email-validator
 alembic
+httpx
