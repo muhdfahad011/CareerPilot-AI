@@ -57,3 +57,32 @@ class CompanyResponse(BaseModel):
     boards: list[CompanyBoardResponse] = []
     created_at: datetime
     updated_at: datetime
+
+
+class CompanyDiscoveryRequest(BaseModel):
+    """Validate a request to discover potential companies."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["wikidata"] = "wikidata"
+    query: str = Field(min_length=1, max_length=255)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class CompanyDiscoveryCandidate(BaseModel):
+    """Represent a potential company returned by a discovery source."""
+
+    name: str
+    website_url: HttpUrl | None = None
+    headquarters_country: str | None = None
+    external_id: str
+    source: str
+
+
+class CompanyDiscoveryResponse(BaseModel):
+    """Summarize a company discovery search."""
+
+    source: str
+    query: str
+    results_count: int
+    companies: list[CompanyDiscoveryCandidate]

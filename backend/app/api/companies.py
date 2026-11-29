@@ -14,12 +14,48 @@ from backend.app.schemas.company import (
     CompanyCreate,
     CompanyResponse,
     CompanyUpdate,
+    CompanyDiscoveryRequest,
+    CompanyDiscoveryCandidate,
+    CompanyDiscoveryResponse,
 )
 from backend.app.services.company_discovery import (
     discover_registered_board,
 )
+from backend.app.services.company_source_discovery import (
+    discover_companies,
+)
 
 router = APIRouter(prefix="/companies", tags=["Companies"])
+
+
+@router.post(
+    "/discover",
+    response_model=CompanyDiscoveryResponse,
+)
+async def search_companies(
+    request: CompanyDiscoveryRequest,
+):
+    """Discover potential companies without registering them."""
+
+    try:
+        companies = await discover_companies(
+            query=request.query,
+            source=request.source,
+            limit=request.limit,
+        )
+
+        return CompanyDiscoveryResponse(
+            source=request.source,
+            query=request.query,
+            results_count=len(companies),
+            companies=companies,
+        )
+
+    except (httpx.HTTPError, ValueError, RuntimeError):
+        raise HTTPException(
+            status_code=502,
+            detail="Company discovery failed for the selected source.",
+        ) from None
 
 
 @router.post("/", response_model=CompanyResponse, status_code=201)
