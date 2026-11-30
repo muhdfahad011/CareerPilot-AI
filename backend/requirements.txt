@@ -1,4 +1,5 @@
-﻿fastapi
+﻿
+fastapi
 uvicorn[standard]
 pydantic
 pydantic-settings
@@ -6,3 +7,4 @@ sqlalchemy
 email-validator
 alembic
 httpx
+pycountry

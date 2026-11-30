@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from typing import Literal
 
@@ -64,7 +65,7 @@ class CompanyDiscoveryRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    source: Literal["wikidata"] = "wikidata"
+    source: Literal["wikidata", "gleif"] = "wikidata"
     query: str = Field(min_length=1, max_length=255)
     limit: int = Field(default=20, ge=1, le=50)
 
@@ -77,6 +78,8 @@ class CompanyDiscoveryCandidate(BaseModel):
     headquarters_country: str | None = None
     external_id: str
     source: str
+    entity_status: str | None = None
+    registration_status: str | None = None
 
 
 class CompanyDiscoveryResponse(BaseModel):
