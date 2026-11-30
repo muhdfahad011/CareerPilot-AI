@@ -1,9 +1,8 @@
+
 import httpx
 
 
 def test_discover_companies_successfully(client, monkeypatch):
-    from backend.app.api.companies import discover_companies
-
     async def mock_discover_companies(
         query,
         source="wikidata",
@@ -46,6 +45,63 @@ def test_discover_companies_successfully(client, monkeypatch):
     assert data["results_count"] == 1
     assert data["companies"][0]["name"] == "Stripe"
     assert data["companies"][0]["external_id"] == "Q7624104"
+
+    # Discovery must not automatically register companies.
+    assert client.get("/companies/").json() == []
+
+
+def test_discover_gleif_companies_successfully(client, monkeypatch):
+    async def mock_discover_companies(
+        query,
+        source="wikidata",
+        limit=20,
+    ):
+        assert query == "Microsoft"
+        assert source == "gleif"
+        assert limit == 10
+
+        return [
+            {
+                "name": "MICROSOFT CORPORATION",
+                "website_url": None,
+                "headquarters_country": "United States",
+                "external_id": "INR2EJN1ERAN0W5ZP974",
+                "source": "gleif",
+                "entity_status": "ACTIVE",
+                "registration_status": "ISSUED",
+            }
+        ]
+
+    monkeypatch.setattr(
+        "backend.app.api.companies.discover_companies",
+        mock_discover_companies,
+    )
+
+    response = client.post(
+        "/companies/discover",
+        json={
+            "source": "gleif",
+            "query": "Microsoft",
+            "limit": 10,
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["source"] == "gleif"
+    assert data["query"] == "Microsoft"
+    assert data["results_count"] == 1
+
+    company = data["companies"][0]
+
+    assert company["name"] == "MICROSOFT CORPORATION"
+    assert company["external_id"] == "INR2EJN1ERAN0W5ZP974"
+    assert company["headquarters_country"] == "United States"
+    assert company["entity_status"] == "ACTIVE"
+    assert company["registration_status"] == "ISSUED"
+    assert company["source"] == "gleif"
 
     # Discovery must not automatically register companies.
     assert client.get("/companies/").json() == []
