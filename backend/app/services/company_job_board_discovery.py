@@ -13,6 +13,9 @@ from backend.app.models import Company, CompanyBoard
 from backend.app.services.company_career_page_crawler import (
     CompanyCareerPageCrawler,
 )
+from backend.app.services.company_careers_discovery import (
+    CompanyCareersDiscoveryService,
+)
 from backend.app.services.job_board_identification import (
     JobBoardIdentificationService,
 )
@@ -22,10 +25,13 @@ from backend.app.services.job_board_verification import (
 
 
 class CompanyJobBoardDiscoveryService:
-    """Discover and register job boards linked from a company's official careers page."""
+    """Discover, verify, and register a company's supported job boards."""
 
     def __init__(self, timeout: float = 20.0):
         self.crawler = CompanyCareerPageCrawler(timeout=timeout)
+        self.careers_discovery = CompanyCareersDiscoveryService(
+            timeout=timeout
+        )
         self.identifier = JobBoardIdentificationService()
         self.verifier = JobBoardVerificationService(timeout=timeout)
 
@@ -61,7 +67,7 @@ class CompanyJobBoardDiscoveryService:
         url: str | None,
         official_website_url: str | None,
     ) -> bool:
-        """Check whether a URL uses the official website's hostname or a subdomain."""
+        """Check whether a URL uses the official website's hostname or subdomain."""
 
         hostname = cls._get_hostname(url)
         official_hostname = cls._get_hostname(official_website_url)
@@ -79,7 +85,7 @@ class CompanyJobBoardDiscoveryService:
         db: Session,
         company: Company,
     ) -> dict[str, Any]:
-        """Discover, verify, and register boards linked from an official careers page."""
+        """Discover, verify, and register boards for a company."""
 
         if not company:
             raise ValueError("A valid company is required.")
@@ -92,34 +98,72 @@ class CompanyJobBoardDiscoveryService:
                 "The company must have an official website URL before discovery."
             )
 
-        if not company.careers_url:
-            raise ValueError(
-                "The company must have a careers-page URL before discovery."
+        careers_page_discovered = False
+
+        # Step 1: Use an existing careers URL if available.
+        if company.careers_url:
+            if not self._belongs_to_official_domain(
+                company.careers_url,
+                company.website_url,
+            ):
+                raise ValueError(
+                    "The careers-page URL does not belong to the company's "
+                    "official website domain."
+                )
+
+            crawl_result = await self.crawler.crawl(
+                company.careers_url
             )
 
-        # Step 1: Confirm that the supplied careers page belongs to
-        # the official website domain or one of its subdomains.
-        if not self._belongs_to_official_domain(
-            company.careers_url,
-            company.website_url,
-        ):
-            raise ValueError(
-                "The careers-page URL does not belong to the company's "
-                "official website domain."
+            if not self._belongs_to_official_domain(
+                crawl_result.get("final_url"),
+                company.website_url,
+            ):
+                raise ValueError(
+                    "The careers page redirected outside the company's "
+                    "official website domain."
+                )
+
+        else:
+            # Step 2: Automatically discover the careers page.
+            discovery_result = (
+                await self.careers_discovery.discover_careers_page(
+                    company.website_url
+                )
             )
 
-        # Step 2: Crawl the careers page.
-        crawl_result = await self.crawler.crawl(company.careers_url)
+            if not discovery_result.get("found"):
+                raise ValueError(
+                    "Could not automatically discover a suitable careers page "
+                    "on the company's official website."
+                )
 
-        # Step 3: Check the final URL after redirects.
-        if not self._belongs_to_official_domain(
-            crawl_result.get("final_url"),
-            company.website_url,
-        ):
-            raise ValueError(
-                "The careers page redirected outside the company's "
-                "official website domain."
-            )
+            discovered_url = discovery_result.get("careers_url")
+
+            # Step 3: Validate the discovered careers URL.
+            if not self._belongs_to_official_domain(
+                discovered_url,
+                company.website_url,
+            ):
+                raise ValueError(
+                    "The discovered careers page does not belong to the "
+                    "company's official website domain."
+                )
+
+            company.careers_url = discovered_url
+            careers_page_discovered = True
+
+            # The careers discovery service has already crawled this page.
+            # Reuse its results rather than fetching it again.
+            crawl_result = {
+                "careers_url": discovered_url,
+                "final_url": discovered_url,
+                "links_found": discovery_result.get("links_found", 0),
+                "job_board_urls": discovery_result.get(
+                    "job_board_urls",
+                    [],
+                ),
+            }
 
         # Step 4: Identify supported job boards.
         identified_boards = self.identifier.identify_boards(
@@ -156,11 +200,17 @@ class CompanyJobBoardDiscoveryService:
 
                 continue
 
-            if not isinstance(verification, dict) or not verification.get("verified"):
+            if (
+                not isinstance(verification, dict)
+                or not verification.get("verified")
+            ):
                 rejected_count += 1
 
                 reason = (
-                    verification.get("reason", "Board verification failed.")
+                    verification.get(
+                        "reason",
+                        "Board verification failed.",
+                    )
                     if isinstance(verification, dict)
                     else "Provider returned an invalid verification result."
                 )
@@ -175,7 +225,7 @@ class CompanyJobBoardDiscoveryService:
 
                 continue
 
-            # Step 6: Check whether the board is already registered.
+            # Step 6: Check for an existing board registration.
             existing_board = (
                 db.query(CompanyBoard)
                 .filter(
@@ -201,15 +251,14 @@ class CompanyJobBoardDiscoveryService:
                     "reason": (
                         "This board is already registered to this company."
                         if belongs_to_this_company
-                        else "This board is already associated with another company. "
-                        "Manual ownership review is required."
+                        else "This board is already associated with another "
+                        "company. Manual ownership review is required."
                     ),
                 })
 
                 continue
 
-            # Step 7: Register the board only after the domain checks
-            # and provider API verification have succeeded.
+            # Step 7: Register only verified boards.
             board = CompanyBoard(
                 company_id=company.id,
                 provider=provider,
@@ -235,7 +284,7 @@ class CompanyJobBoardDiscoveryService:
                 ),
             })
 
-        # Step 8: Commit successful registrations together.
+        # Step 8: Save the careers URL and board registrations together.
         try:
             db.commit()
 
@@ -246,6 +295,7 @@ class CompanyJobBoardDiscoveryService:
         return {
             "company_id": company.id,
             "company_name": company.name,
+            "careers_page_discovered": careers_page_discovered,
             "careers_url": crawl_result["careers_url"],
             "final_url": crawl_result["final_url"],
             "links_found": crawl_result["links_found"],

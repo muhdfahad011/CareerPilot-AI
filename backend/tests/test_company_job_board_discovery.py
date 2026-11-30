@@ -21,6 +21,7 @@ def create_company(db_session, **overrides):
         "headquarters_country": "United States",
         "is_active": True,
     }
+
     fields.update(overrides)
 
     company = Company(**fields)
@@ -129,6 +130,7 @@ async def test_discovery_registers_verified_boards(db_session):
     assert result["duplicate_count"] == 0
     assert result["rejected_count"] == 0
     assert len(boards) == 2
+    assert result["careers_page_discovered"] is False
 
 
 @pytest.mark.anyio
@@ -291,7 +293,7 @@ async def test_discovery_rejects_inactive_company(db_session):
 
 
 @pytest.mark.anyio
-async def test_discovery_requires_careers_url(db_session):
+async def test_discovery_automatically_discovers_careers_url(db_session):
     company = create_company(
         db_session,
         careers_url=None,
@@ -299,11 +301,129 @@ async def test_discovery_requires_careers_url(db_session):
 
     service = CompanyJobBoardDiscoveryService()
 
-    with pytest.raises(ValueError, match="careers-page URL"):
+    class FakeCareersDiscovery:
+        async def discover_careers_page(self, official_website_url):
+            assert official_website_url == "https://example.com"
+
+            return {
+                "found": True,
+                "careers_url": "https://example.com/careers",
+                "links_found": 1,
+                "job_board_urls": [
+                    "https://boards.greenhouse.io/example"
+                ],
+            }
+
+    service.careers_discovery = FakeCareersDiscovery()
+
+    configure_service(
+        service,
+        identified_boards=[
+            {
+                "provider": "greenhouse",
+                "board_identifier": "example",
+                "board_url": "https://boards.greenhouse.io/example",
+            },
+        ],
+        verification_results={
+            ("greenhouse", "example"): {
+                "verified": True,
+                "provider": "greenhouse",
+                "board_identifier": "example",
+                "job_count": 10,
+                "reason": "API responded successfully.",
+            },
+        },
+    )
+
+    result = await service.discover_and_register(
+        db_session,
+        company,
+    )
+
+    db_session.refresh(company)
+
+    assert result["careers_page_discovered"] is True
+    assert result["careers_url"] == "https://example.com/careers"
+    assert result["registered_count"] == 1
+    assert company.careers_url == "https://example.com/careers"
+
+    assert (
+        db_session.query(CompanyBoard)
+        .filter(CompanyBoard.company_id == company.id)
+        .count()
+        == 1
+    )
+
+
+@pytest.mark.anyio
+async def test_discovery_handles_careers_page_not_found(db_session):
+    company = create_company(
+        db_session,
+        careers_url=None,
+    )
+
+    service = CompanyJobBoardDiscoveryService()
+
+    class FakeCareersDiscovery:
+        async def discover_careers_page(self, official_website_url):
+            return {
+                "found": False,
+                "careers_url": None,
+                "links_found": 0,
+                "job_board_urls": [],
+            }
+
+    service.careers_discovery = FakeCareersDiscovery()
+
+    with pytest.raises(
+        ValueError,
+        match="Could not automatically discover",
+    ):
         await service.discover_and_register(
             db_session,
             company,
         )
+
+    db_session.refresh(company)
+
+    assert company.careers_url is None
+
+
+@pytest.mark.anyio
+async def test_discovery_rejects_external_discovered_careers_url(
+    db_session,
+):
+    company = create_company(
+        db_session,
+        careers_url=None,
+    )
+
+    service = CompanyJobBoardDiscoveryService()
+
+    class FakeCareersDiscovery:
+        async def discover_careers_page(self, official_website_url):
+            return {
+                "found": True,
+                "careers_url": "https://external.example.org/careers",
+                "links_found": 0,
+                "job_board_urls": [],
+            }
+
+    service.careers_discovery = FakeCareersDiscovery()
+
+    with pytest.raises(
+        ValueError,
+        match="official website domain",
+    ):
+        await service.discover_and_register(
+            db_session,
+            company,
+        )
+
+    db_session.refresh(company)
+
+    assert company.careers_url is None
 
 
 @pytest.mark.anyio
