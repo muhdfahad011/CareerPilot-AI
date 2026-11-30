@@ -405,3 +405,180 @@ def test_discover_registered_board_handles_provider_error(
 
     assert board["discovery_status"] == "failed"
     assert board["last_checked_at"] is not None
+
+
+def test_discover_company_job_boards_success(client, monkeypatch):
+    from backend.app.api import companies as companies_api
+
+    class FakeDiscoveryService:
+        async def discover_and_register(self, db, company):
+            return {
+                "company_id": company.id,
+                "company_name": company.name,
+                "careers_url": company.careers_url,
+                "final_url": company.careers_url,
+                "links_found": 2,
+                "identified_count": 2,
+                "registered_count": 2,
+                "duplicate_count": 0,
+                "rejected_count": 0,
+                "boards": [],
+            }
+
+    monkeypatch.setattr(
+        companies_api,
+        "CompanyJobBoardDiscoveryService",
+        FakeDiscoveryService,
+    )
+
+    create_response = client.post(
+        "/companies/",
+        json={
+            "name": "Automatic Discovery Company",
+            "website_url": "https://example.com",
+            "careers_url": "https://example.com/careers",
+        },
+    )
+
+    company_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/companies/{company_id}/discover-boards"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["company_id"] == company_id
+    assert response.json()["registered_count"] == 2
+    assert response.json()["identified_count"] == 2
+
+
+def test_discover_company_job_boards_rejects_missing_company(client):
+    response = client.post(
+        "/companies/9999/discover-boards"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Company not found."
+
+
+def test_discover_company_job_boards_rejects_inactive_company(
+    client,
+    monkeypatch,
+):
+    from backend.app.api import companies as companies_api
+
+    class UnexpectedDiscoveryService:
+        def __init__(self):
+            raise AssertionError(
+                "Discovery service should not run for inactive companies."
+            )
+
+    monkeypatch.setattr(
+        companies_api,
+        "CompanyJobBoardDiscoveryService",
+        UnexpectedDiscoveryService,
+    )
+
+    create_response = client.post(
+        "/companies/",
+        json={"name": "Inactive Board Discovery Company"},
+    )
+
+    company_id = create_response.json()["id"]
+
+    client.put(
+        f"/companies/{company_id}",
+        json={"is_active": False},
+    )
+
+    response = client.post(
+        f"/companies/{company_id}/discover-boards"
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Cannot discover boards for an inactive company."
+    )
+
+
+def test_discover_company_job_boards_handles_invalid_careers_domain(
+    client,
+    monkeypatch,
+):
+    from backend.app.api import companies as companies_api
+
+    class FakeDiscoveryService:
+        async def discover_and_register(self, db, company):
+            raise ValueError(
+                "The careers-page URL does not belong to the company's "
+                "official website domain."
+            )
+
+    monkeypatch.setattr(
+        companies_api,
+        "CompanyJobBoardDiscoveryService",
+        FakeDiscoveryService,
+    )
+
+    create_response = client.post(
+        "/companies/",
+        json={
+            "name": "Invalid Careers Domain Company",
+            "website_url": "https://example.com",
+            "careers_url": "https://unrelated.example.org/careers",
+        },
+    )
+
+    company_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/companies/{company_id}/discover-boards"
+    )
+
+    assert response.status_code == 409
+    assert "official website domain" in response.json()["detail"]
+
+
+def test_discover_company_job_boards_handles_provider_error(
+    client,
+    monkeypatch,
+):
+    import httpx
+
+    from backend.app.api import companies as companies_api
+
+    class FakeDiscoveryService:
+        async def discover_and_register(self, db, company):
+            raise httpx.ConnectError(
+                "Provider unavailable",
+                request=httpx.Request(
+                    "GET",
+                    "https://boards.greenhouse.io/example",
+                ),
+            )
+
+    monkeypatch.setattr(
+        companies_api,
+        "CompanyJobBoardDiscoveryService",
+        FakeDiscoveryService,
+    )
+
+    create_response = client.post(
+        "/companies/",
+        json={
+            "name": "Provider Failure Company",
+            "website_url": "https://example.com",
+            "careers_url": "https://example.com/careers",
+        },
+    )
+
+    company_id = create_response.json()["id"]
+
+    response = client.post(
+        f"/companies/{company_id}/discover-boards"
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Could not retrieve or verify the company's job boards."
+    )

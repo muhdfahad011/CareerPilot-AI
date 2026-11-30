@@ -1,3 +1,4 @@
+
 from datetime import datetime, timezone
 
 import httpx
@@ -23,6 +24,9 @@ from backend.app.services.company_discovery import (
 )
 from backend.app.services.company_source_discovery import (
     discover_companies,
+)
+from backend.app.services.company_job_board_discovery import (
+    CompanyJobBoardDiscoveryService,
 )
 
 router = APIRouter(prefix="/companies", tags=["Companies"])
@@ -171,6 +175,68 @@ def update_company(
         ) from None
 
     return company
+
+
+@router.post(
+    "/{company_id}/discover-boards",
+)
+async def discover_company_job_boards(
+    company_id: int,
+    db: Session = Depends(get_db),
+):
+    """Automatically discover and register a company's supported job boards."""
+
+    company = (
+        db.query(Company)
+        .filter(Company.id == company_id)
+        .first()
+    )
+
+    if not company:
+        raise HTTPException(
+            status_code=404,
+            detail="Company not found.",
+        )
+
+    if not company.is_active:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot discover boards for an inactive company.",
+        )
+
+    service = CompanyJobBoardDiscoveryService()
+
+    try:
+        result = await service.discover_and_register(
+            db=db,
+            company=company,
+        )
+
+        return result
+
+    except ValueError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        ) from None
+
+    except (httpx.HTTPError, RuntimeError):
+        db.rollback()
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not retrieve or verify the company's job boards.",
+        ) from None
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save discovered job boards.",
+        ) from None
 
 
 @router.post(
