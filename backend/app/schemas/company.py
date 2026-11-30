@@ -65,7 +65,7 @@ class CompanyDiscoveryRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    source: Literal["wikidata", "gleif"] = "wikidata"
+    source: Literal["wikidata", "gleif", "all"] = "wikidata"
     query: str = Field(min_length=1, max_length=255)
     limit: int = Field(default=20, ge=1, le=50)
 
