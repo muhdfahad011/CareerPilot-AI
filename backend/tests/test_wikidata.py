@@ -1,3 +1,4 @@
+
 import asyncio
 
 import httpx
@@ -124,7 +125,6 @@ def test_wikidata_discovers_companies_using_two_stage_search(
     )
 
     assert len(requests) == 2
-
     assert requests[0][0] == adapter.SEARCH_ENDPOINT
     assert requests[1][0] == adapter.SPARQL_ENDPOINT
 
@@ -139,7 +139,6 @@ def test_wikidata_discovers_companies_using_two_stage_search(
     }
 
     sparql_query = requests[1][1]["params"]["query"]
-
     assert "wd:Q7624104" in sparql_query
 
 
@@ -220,6 +219,196 @@ def test_wikidata_ignores_invalid_entity_ids(monkeypatch):
 
     results = asyncio.run(
         adapter.search_companies("test company")
+    )
+
+    assert results == []
+
+
+def test_wikidata_filters_invalid_labels_and_duplicate_companies(
+    monkeypatch,
+):
+    search_response = httpx.Response(
+        200,
+        json={
+            "search": [
+                {"id": "Q7624104"},
+                {"id": "Q2283"},
+                {"id": "Q135288"},
+            ]
+        },
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    details_response = httpx.Response(
+        200,
+        json={
+            "results": {
+                "bindings": [
+                    {
+                        "company": {
+                            "value": "http://www.wikidata.org/entity/Q135288"
+                        },
+                        "companyLabel": {
+                            "value": "Q135288"
+                        },
+                    },
+                    {
+                        "company": {
+                            "value": "http://www.wikidata.org/entity/Q7624104"
+                        },
+                        "companyLabel": {
+                            "value": "Stripe"
+                        },
+                        "website": {
+                            "value": "https://stripe.com/"
+                        },
+                        "countryLabel": {
+                            "value": "United States"
+                        },
+                    },
+                    {
+                        "company": {
+                            "value": "http://www.wikidata.org/entity/Q7624104"
+                        },
+                        "companyLabel": {
+                            "value": "Stripe"
+                        },
+                        "website": {
+                            "value": "https://stripe.com/"
+                        },
+                        "countryLabel": {
+                            "value": "United States"
+                        },
+                    },
+                    {
+                        "company": {
+                            "value": "http://www.wikidata.org/entity/Q2283"
+                        },
+                        "companyLabel": {
+                            "value": "Microsoft"
+                        },
+                    },
+                ]
+            }
+        },
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, url, **kwargs):
+            if url == WikidataCompanyAdapter.SEARCH_ENDPOINT:
+                return search_response
+
+            if url == WikidataCompanyAdapter.SPARQL_ENDPOINT:
+                return details_response
+
+            raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        MockAsyncClient,
+    )
+
+    adapter = WikidataCompanyAdapter()
+
+    results = asyncio.run(
+        adapter.search_companies("Microsoft", limit=10)
+    )
+
+    assert len(results) == 2
+
+    assert [company["name"] for company in results] == [
+        "Stripe",
+        "Microsoft",
+    ]
+
+    assert [company["external_id"] for company in results] == [
+        "Q7624104",
+        "Q2283",
+    ]
+
+    # The Microsoft record remains valid without optional metadata.
+    assert results[1]["website_url"] is None
+    assert results[1]["headquarters_country"] is None
+
+    # Invalid fallback labels and duplicate IDs must be excluded.
+    assert all(
+        company["name"] != "Q135288"
+        for company in results
+    )
+
+
+def test_wikidata_rejects_invalid_company_entity_urls(
+    monkeypatch,
+):
+    search_response = httpx.Response(
+        200,
+        json={
+            "search": [
+                {"id": "Q7624104"},
+            ]
+        },
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    details_response = httpx.Response(
+        200,
+        json={
+            "results": {
+                "bindings": [
+                    {
+                        "company": {
+                            "value": "https://example.com/Q7624104"
+                        },
+                        "companyLabel": {
+                            "value": "Stripe"
+                        },
+                    }
+                ]
+            }
+        },
+        request=httpx.Request("GET", "https://example.com"),
+    )
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, url, **kwargs):
+            if url == WikidataCompanyAdapter.SEARCH_ENDPOINT:
+                return search_response
+
+            if url == WikidataCompanyAdapter.SPARQL_ENDPOINT:
+                return details_response
+
+            raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        MockAsyncClient,
+    )
+
+    adapter = WikidataCompanyAdapter()
+
+    results = asyncio.run(
+        adapter.search_companies("Stripe")
     )
 
     assert results == []
