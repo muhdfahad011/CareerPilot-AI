@@ -5,7 +5,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend.app.core.database import Base, get_db
+from backend.app.core.database import (
+    Base,
+    configure_sqlite_foreign_keys,
+    get_db,
+)
 from backend.app.main import app
 import backend.app.models
 
@@ -17,6 +21,8 @@ def db_session():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    configure_sqlite_foreign_keys(test_engine)
 
     TestingSessionLocal = sessionmaker(
         autocommit=False,

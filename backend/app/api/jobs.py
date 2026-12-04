@@ -1,5 +1,4 @@
-﻿
-import httpx
+﻿import httpx
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,9 +11,13 @@ from backend.app.schemas.job_response import (
     JobDiscoveryResponse,
     JobResponse,
 )
+from backend.app.schemas.global_job_discovery import (
+    GlobalJobDiscoveryResponse,
+)
 from backend.app.services.discovery.sources.greenhouse import GreenhouseAdapter
 from backend.app.services.discovery.sources.lever import LeverAdapter
 from backend.app.services.job_discovery import save_provider_job
+from backend.app.services.global_job_discovery import discover_all_jobs
 
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
@@ -133,3 +136,24 @@ async def discover_jobs(
         duplicate_count=duplicate_count,
         jobs=saved_jobs,
     )
+
+
+@router.post(
+    "/discover-all",
+    response_model=GlobalJobDiscoveryResponse,
+)
+async def discover_all_registered_jobs(
+    db: Session = Depends(get_db),
+):
+    """Discover jobs across all active companies with verified job boards."""
+
+    try:
+        return await discover_all_jobs(db)
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Global job discovery encountered a database error.",
+        ) from None
